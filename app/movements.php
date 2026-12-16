@@ -16,20 +16,96 @@ function movementsMembers(): array {
     return [$ids,$names];
 }
 
+/** TDC (players.field) and export time (imported_at) of the flood senders/targets, by game id and, prefixed
+ * "n:", by lower-case pseudo: ids are authoritative, pseudos only resolve targets without a game id.
+ * Returns ['field'=>map, 'imported'=>map]; a hunt is only added on top of the field once it arrived after imported_at. */
+function movementsFields(array $floods,?PDO $game=null): array {
+    $game??=db(true);
+    $ids=[];$names=[];
+    foreach($floods as $f){
+        $ids[]=$f['sender_id'];$ids[]=$f['target_id'];
+        $names[]=mb_strtolower((string)$f['sender_pseudo']);
+        if($f['target_id']===null)$names[]=mb_strtolower((string)$f['target_pseudo']);
+    }
+    $ids=array_values(array_unique(array_filter($ids)));$names=array_values(array_unique($names));
+    $out=['field'=>[],'imported'=>[]];
+    if($ids||$names){
+        $conds=[];$params=[];
+        if($ids){$conds[]='player_id IN ('.implode(',',array_fill(0,count($ids),'?')).')';$params=array_merge($params,$ids);}
+        if($names){$conds[]='lower(pseudo) IN ('.implode(',',array_fill(0,count($names),'?')).')';$params=array_merge($params,$names);}
+        $q=$game->prepare("SELECT player_id::text,lower(pseudo) AS lp,field,imported_at FROM players WHERE server='s5' AND is_present AND (".implode(' OR ',$conds).")");
+        $q->execute($params);
+        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){
+            $out['field'][$r['player_id']]=(int)$r['field'];$out['field']['n:'.$r['lp']]=(int)$r['field'];
+            $out['imported'][$r['player_id']]=movementsTime($r['imported_at']);$out['imported']['n:'.$r['lp']]=movementsTime($r['imported_at']);
+        }
+    }
+    return $out;
+}
+
+/** Declared, not cancelled hunts of the given players: player id => list of [arrival ts, area cm²]. */
+function movementsHuntGains(array $playerIds,?PDO $p=null): array {
+    $p??=db();
+    $playerIds=array_values(array_unique(array_filter($playerIds)));
+    if(!$playerIds)return [];
+    $q=$p->prepare("SELECT player_id::text,area,arrival_at FROM script_hunts WHERE cancelled_at IS NULL AND player_id IN (".implode(',',array_fill(0,count($playerIds),'?')).")");
+    $q->execute($playerIds);
+    $gains=[];
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $h)$gains[$h['player_id']][]=[movementsTime($h['arrival_at']),(int)$h['area']];
+    return $gains;
+}
+
+/** Effective TDC of a player at a given time: field of the last fzzz export plus the hunts declared since that
+ * export (imported_at) and arriving no later than $at. A hunt arriving after the export is not yet in field. */
+function movementsEffectiveField(?int $field,?int $imported,array $hunts,int $at): ?int {
+    if($field===null)return null;
+    $gain=0;
+    foreach($hunts as [$ts,$area])if($ts<=$at&&($imported===null||$ts>$imported))$gain+=$area;
+    return $field+$gain;
+}
+
+/** TDC range verdict for one flood at its arrival: ['in_range'=>bool|null, 'tdc_attacker'=>?int, 'tdc_target'=>?int].
+ * in_range is false when the target's effective TDC is outside 50 %–300 % of the attacker's (the flood fails in game);
+ * null when a TDC is unknown. Effective TDCs include hunts declared since the fzzz export and arriving before the flood. */
+function floodRangeCheck(?PDO $game,?string $senderId,string $senderPseudo,?string $targetId,string $targetPseudo,string $arrivalAt,?PDO $p=null): array {
+    $fields=movementsFields([['sender_id'=>$senderId,'sender_pseudo'=>$senderPseudo,'target_id'=>$targetId,'target_pseudo'=>$targetPseudo]],$game);
+    $hunts=movementsHuntGains(array_filter([$senderId,$targetId]),$p);
+    $at=movementsTime($arrivalAt);
+    $senderKey=$senderId??'n:'.mb_strtolower($senderPseudo);
+    $targetKey=$targetId??'n:'.mb_strtolower($targetPseudo);
+    $attacker=movementsEffectiveField($fields['field'][$senderKey]??null,$fields['imported'][$senderKey]??null,$senderId!==null?($hunts[$senderId]??[]):[],$at);
+    $target=movementsEffectiveField($fields['field'][$targetKey]??null,$fields['imported'][$targetKey]??null,$targetId!==null?($hunts[$targetId]??[]):[],$at);
+    $inRange=($attacker!==null&&$target!==null&&$attacker>0&&$target>0)?($target*2>=$attacker&&$target<=$attacker*3):null;
+    return ['in_range'=>$inRange,'tdc_attacker'=>$attacker,'tdc_target'=>$target];
+}
+
 /** Arrivals in [from, to), sorted. Each one: type (flood on a member, outside: flood on a non-member, convoy, hunt), at (timestamp, rounded up for "approx", null for "hidden"),
- * precision (movement-privacy.php), label, players (game ids), details. Hidden ones come last, by label. */
+ * precision (movement-privacy.php), label, players (game ids), details; floods also carry in_range: whether the target's TDC
+ * is within 50 %–300 % of the attacker's (null when either TDC is unknown). Hidden ones come last, by label. */
 function movementsData(DateTimeImmutable $from,DateTimeImmutable $to,?string $viewer=null): array {
     $events=[];$range=[$from->format('c'),$to->format('c')];$rights=movesViewer($viewer);$now=time();
     $q=db()->prepare("SELECT id,sender_id::text,sender_pseudo,target_id::text,target_pseudo,location,troops,arrival_at,created_at FROM floods WHERE arrival_at>=?::timestamptz AND arrival_at<?::timestamptz ORDER BY arrival_at,id");$q->execute($range);
     $floods=$q->fetchAll(PDO::FETCH_ASSOC);[$memberIds,$memberNames]=$floods?movementsMembers():[[],[]];
+    $fields=movementsFields($floods);
+    $huntGains=$floods?movementsHuntGains(array_merge(array_column($floods,'sender_id'),array_column($floods,'target_id'))):[];
     foreach($floods as $f){
         [$precision,$at]=movesArrival($rights,movementsTime($f['arrival_at']),[$f['sender_id']],$now,[$f['target_id']]);
         // Without a member list (no game data), every flood stays a flood.
         $member=!$memberIds||($f['target_id']!==null?isset($memberIds[$f['target_id']]):isset($memberNames[mb_strtolower((string)$f['target_pseudo'])]));
-        $events[]=['type'=>$member?'flood':'outside','at'=>$at,'precision'=>$precision,'label'=>$f['sender_pseudo'].' → '.$f['target_pseudo'],
+        // A flood fails when the target's hunting ground (TDC) at arrival is outside 50 %–300 % of the
+        // attacker's. Both TDCs are effective ones: the fzzz field plus the hunts declared since that export
+        // and arriving before the flood (a won hunt steals up to 20 % of the loser's TDC).
+        $attackerKey=$f['sender_id']??'n:'.mb_strtolower($f['sender_pseudo']);
+        $targetKey=$f['target_id']!==null?$f['target_id']:'n:'.mb_strtolower($f['target_pseudo']);
+        $attacker=movementsEffectiveField($fields['field'][$attackerKey]??null,$fields['imported'][$attackerKey]??null,$huntGains[$f['sender_id']]??[],movementsTime($f['arrival_at']));
+        $target=movementsEffectiveField($fields['field'][$targetKey]??null,$fields['imported'][$targetKey]??null,$f['target_id']!==null?($huntGains[$f['target_id']]??[]):[],movementsTime($f['arrival_at']));
+        $inRange=($attacker!==null&&$target!==null&&$attacker>0&&$target>0)?($target*2>=$attacker&&$target<=$attacker*3):null;
+        $events[]=['type'=>$member?'flood':'outside','at'=>$at,'precision'=>$precision,'label'=>$f['sender_pseudo'].' → '.$f['target_pseudo'],'in_range'=>$inRange,
             'players'=>array_values(array_filter([$f['sender_id'],$f['target_id']])),
             'people'=>array_values(array_filter([[$f['sender_id'],$f['sender_pseudo']],$f['target_id']?[$f['target_id'],$f['target_pseudo']]:null])),
-            'details'=>['Attaquant'=>$f['sender_pseudo'],'Cible'=>$f['target_pseudo'],'Lieu'=>$f['location'],'Troupes'=>movesTroopText($rights,$f['troops'],$f['sender_id']),'Déclaré le'=>movementsDate($f['created_at'])]];
+            'details'=>['Attaquant'=>$f['sender_pseudo'],'Cible'=>$f['target_pseudo'],'Lieu'=>$f['location'],'Troupes'=>movesTroopText($rights,$f['troops'],$f['sender_id']),'Déclaré le'=>movementsDate($f['created_at']),
+                'TDC à l’arrivée'=>$attacker===null||$target===null?'inconnu':('attaquant '.movementsFormat($attacker).' · cible '.movementsFormat($target)),
+                'Fourchette TDC'=>$inRange===null?'inconnue':($inRange?'ok (50 %–300 %)':'hors fourchette : flood impossible')]];
     }
     $q=db()->prepare("SELECT c.id,c.iddemande,c.idenvoyeur::text,c.pseudo_envoyeur,d.iddemandeur::text,d.pseudo_demandeur,c.nbpomme,c.nbmateriaux,c.date_convoi,c.date_arrivee
         FROM convois_effectues c JOIN demandes_convois d ON d.id=c.iddemande
@@ -140,7 +216,7 @@ function scriptMovements(array $actor,array $body): array {
     $nav=static fn(DateTimeImmutable $d)=>$d<$first||$d>$last?null:['day'=>$d->format('Y-m-d'),'label'=>movementsDay($d,$today)];
     $events=array_map(static function(array $e):array{
         $details=[];foreach($e['details'] as $k=>$v)$details[]=[$k,(string)$v];
-        return ['type'=>$e['type'],'at'=>$e['at'],'precision'=>$e['precision'],'label'=>$e['label'],'amount'=>$e['amount']??null,'players'=>$e['players'],'people'=>$e['people'],'details'=>$details];
+        return ['type'=>$e['type'],'at'=>$e['at'],'precision'=>$e['precision'],'label'=>$e['label'],'amount'=>$e['amount']??null,'in_range'=>$e['in_range']??null,'players'=>$e['players'],'people'=>$e['people'],'details'=>$details];
     },movementsData($day,$day->modify('+1 day'),(string)$actor['game_player_id']));
     return ['day'=>$day->format('Y-m-d'),'label'=>movementsDay($day,$today),'today'=>$today->format('Y-m-d'),'first'=>$first->format('Y-m-d'),'last'=>$last->format('Y-m-d'),
         'prev'=>$nav($day->modify('-1 day')),'next'=>$nav($day->modify('+1 day')),'now'=>$now->getTimestamp(),'me'=>(string)$actor['game_player_id'],'events'=>$events,

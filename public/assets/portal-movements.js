@@ -79,8 +79,9 @@ window.uptepMovements=(()=>{
     const byTargets=withTargets&&!!chain&&e.type!=='convoy'&&e.players.some(p=>targetIds.has(String(p))),byMembers=selected.size>0&&e.players.some(p=>selected.has(String(p)));
     if(!shown.has(e.type)||(onlyMe&&!e.players.includes(data.me))||((withTargets&&chain)||selected.size?!(byTargets||byMembers):false))continue;visible++;n++;
     const untimed=e.at===null,approx=e.precision==='approx';
-    const chip=el('div','pm-item is-'+e.type+(!untimed&&isToday&&e.at<=data.now?' is-past':'')+(untimed?' is-hidden':approx?' is-approx':''));chip.tabIndex=0;const tipId='pm-tip-'+n;chip.setAttribute('aria-describedby',tipId);if(!untimed)chip.dataset.at=e.at;
+    const chip=el('div','pm-item is-'+e.type+(!untimed&&isToday&&e.at<=data.now?' is-past':'')+(untimed?' is-hidden':approx?' is-approx':'')+(e.in_range===false?' is-out-of-range':''));chip.tabIndex=0;const tipId='pm-tip-'+n;chip.setAttribute('aria-describedby',tipId);if(!untimed)chip.dataset.at=e.at;
     chip.append(el('span','pm-dot is-'+e.type),el('span','pm-time',untimed?'—':(approx?'~':'')+e.minute+(e.later?' (+1 j)':'')),el('span','pm-label',e.label+(e.type==='convoy'?' · '+fmt(e.amount):'')));
+    if(e.in_range===false)chip.append(el('small','pm-out-of-range','hors fourchette TDC'));
     if(e.count>1)chip.append(el('span','pm-times','×'+e.count));
     const tip=el('span','pm-tip');tip.id=tipId;tip.setAttribute('role','tooltip');
     const row=(k,v)=>{const r=el('span','pm-row');r.append(el('span','',k),el('span','',v));tip.append(r);};
