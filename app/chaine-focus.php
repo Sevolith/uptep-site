@@ -25,3 +25,37 @@ function chaineFocus(array $players, ?int $playerId): array {
     }
     return $result;
 }
+
+/** Plan de chasses contre les cibles de flood du viewer. Chaque chasse rapporte min(fourmis envoyées, 20 % du TDC
+ * courant de la cible) cm² (1 cm² par fourmi, plafond 20 %) ; on s'arrête quand la cible sort de la portée
+ * 50 %–300 %, quand les slots ou les fourmis sont épuisés. Les joueurs signalés « à descendre » par
+ * chaineMovements() (TDC trop haut pour leur place) sont prioritaires. Retourne au plus 5 cibles. */
+function chaineFloodPlan(array $players, ?int $playerId, int $army, int $slots, array $movements): array {
+    $focus=chaineFocus($players,$playerId);
+    if($focus['reason']!=='ready'||$army<1||$slots<1)return ['reason'=>$focus['reason'],'targets'=>[]];
+    $self=null;foreach($players as $p)if((int)$p['player_id']===$playerId){$self=$p;break;}
+    $own=(int)$self['field'];
+    $byId=[];foreach($players as $p)$byId[(int)$p['player_id']]=$p;
+    $usedArmy=0;$usedSlots=0;$targets=[];
+    // Allocation dans l'ordre de priorité : les joueurs à descendre d'abord, puis les plus gros TDC.
+    $ordered=$focus['targets'];
+    usort($ordered,static function($a,$b)use($byId,$movements):int{
+        $da=(($movements[$a]['kind']??'')==='down')?0:1;$db=(($movements[$b]['kind']??'')==='down')?0:1;
+        return $da<=>$db ?: (int)$byId[$b]['field']<=>(int)$byId[$a]['field'];
+    });
+    foreach($ordered as $tid){
+        if($usedSlots>=$slots||$usedArmy>=$army)break;
+        $t=$byId[$tid];$tfield=(int)$t['field'];
+        $hunts=[];$gain=0;
+        while($usedSlots<$slots&&$usedArmy<$army&&$tfield>0&&$tfield>=intdiv($own,2)+$own%2&&$tfield<=$own*3){
+            $cap=intdiv($tfield,5);if($cap<1)break;
+            $ants=min($army-$usedArmy,$cap);if($ants<1)break;
+            $hunts[]=$ants;$gain+=$ants;$usedArmy+=$ants;$usedSlots++;$own+=$ants;$tfield-=$ants;
+        }
+        if($hunts)$targets[]=['id'=>$tid,'pseudo'=>$t['pseudo'],'field'=>(int)$t['field'],'hunts'=>$hunts,'gain'=>$gain,
+            'down'=>($movements[$tid]['kind']??'')==='down'];
+    }
+    // Gain prioritaire, avec un bonus aux joueurs à descendre dans la chaîne.
+    usort($targets,static fn(array $a,array $b):int=>(($b['down']?15:10)*$b['gain'])<=> (($a['down']?15:10)*$a['gain']) ?: $b['gain']<=>$a['gain'] ?: strnatcasecmp($a['pseudo'],$b['pseudo']));
+    return ['reason'=>'ready','self'=>$playerId,'own'=>(int)$self['field'],'targets'=>array_slice($targets,0,5),'army_left'=>$army-$usedArmy,'slots_left'=>$slots-$usedSlots];
+}
