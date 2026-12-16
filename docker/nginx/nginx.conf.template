@@ -15,29 +15,10 @@ http {
     # Limite de l'API bot : 30 requêtes/minute par IP, rafale 10 (voir README).
     limit_req_zone $binary_remote_addr zone=botapi:10m rate=30r/m;
 
-    # HTTP : sert le challenge ACME (Let's Encrypt) puis redirige vers HTTPS
-    # (les cookies de session sont __Host-, donc Secure).
+    # HTTP interne uniquement : le TLS est terminé par Traefik (voir compose).
     server {
         listen 80;
         server_name _;
-
-        location /.well-known/acme-challenge/ {
-            root /var/www/certbot;
-        }
-
-        location / {
-            return 301 https://$host$request_uri;
-        }
-    }
-
-    server {
-        listen 443 ssl;
-        http2 on;
-        server_name _;
-
-        ssl_certificate ${UPTEP_TLS_CERT};
-        ssl_certificate_key ${UPTEP_TLS_KEY};
-        ssl_protocols TLSv1.2 TLSv1.3;
 
         root /home/uptep/public_html;
         index index.php;

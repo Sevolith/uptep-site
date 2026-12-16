@@ -20,7 +20,12 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile
+      args:
+        UPTEP_UID: ${UPTEP_UID:-1000}
+        UPTEP_GID: ${UPTEP_GID:-1000}
     image: uptep-php
+    # Même identité que l'utilisateur hôte pour lire config.json/bot-api.json (mode 600).
+    user: "${UPTEP_UID:-1000}:${UPTEP_GID:-1000}"
     depends_on:
       db:
         condition: service_healthy
@@ -36,50 +41,60 @@ services:
       - ./bot.env:/home/uptep/discord-bot/.env:ro
       - sessions:/home/uptep/private/sessions
 
+  # Edge frontal : termine le TLS (certificat auto-signé par défaut en local,
+  # Let's Encrypt en production via le résolveur ACME) et route vers Nginx.
+  # Nginx reste nécessaire derrière : Traefik ne parle pas FastCGI.
+  traefik:
+    image: traefik:v2.11
+    depends_on:
+      - web
+    ports:
+      - "8080:80"
+      - "8443:443"
+    command:
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+      - "--certificatesresolvers.letsencrypt.acme.email=${UPTEP_EMAIL:-admin@example.tld}"
+      - "--certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json"
+      - "--certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - letsencrypt:/letsencrypt
+
+  # Nginx interne : sert le PHP via FastCGI (liste blanche), le rate limiting
+  # de l'API bot et les limites de taille de corps. Le TLS est terminé par
+  # Traefik ; ce conteneur n'écoute qu'en HTTP interne.
   web:
     image: nginx:1.27-alpine
     depends_on:
       - php
-    ports:
-      - "8080:80"
-      - "8443:443"
     environment:
       # Rendu du template nginx.conf.template -> /etc/nginx/nginx.conf
       NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
-      # Certificat TLS : auto-signé par défaut, Let's Encrypt via ces variables.
-      UPTEP_TLS_CERT: ${UPTEP_TLS_CERT:-/etc/nginx/certs/uptep.crt}
-      UPTEP_TLS_KEY: ${UPTEP_TLS_KEY:-/etc/nginx/certs/uptep.key}
-      # Secondes entre deux rechargements nginx (0 = désactivé) pour les certificats renouvelés hors conteneur.
-      UPTEP_TLS_RELOAD_INTERVAL: ${UPTEP_TLS_RELOAD_INTERVAL:-0}
+    labels:
+      - "traefik.enable=true"
+      # Redirection HTTP -> HTTPS
+      # HostRegexp avec port optionnel : en local le port publié n'est pas 443.
+      - "traefik.http.routers.uptep-insecure.rule=HostRegexp(`{host:${UPTEP_DOMAIN:-localhost}}`)"
+      - "traefik.http.routers.uptep-insecure.entrypoints=web"
+      - "traefik.http.routers.uptep-insecure.middlewares=uptep-redirect"
+      - "traefik.http.middlewares.uptep-redirect.redirectscheme.scheme=https"
+      - "traefik.http.middlewares.uptep-redirect.redirectscheme.permanent=true"
+      # HTTPS : certificat auto-signé par défaut ; en production, ajouter dans un
+      # fichier override : traefik.http.routers.uptep.tls.certresolver=letsencrypt
+      - "traefik.http.routers.uptep.rule=HostRegexp(`{host:${UPTEP_DOMAIN:-localhost}}`)"
+      - "traefik.http.routers.uptep.entrypoints=websecure"
+      - "traefik.http.routers.uptep.tls=true"
+      - "traefik.http.routers.uptep.tls.certresolver=${UPTEP_CERT_RESOLVER:-}"
+      - "traefik.http.services.uptep.loadbalancer.server.port=80"
     volumes:
       - ../public:/home/uptep/public_html:ro
       - ./nginx/nginx.conf.template:/etc/nginx/templates/nginx.conf.template:ro
       - ./nginx/bot-api-fastcgi.conf:/etc/nginx/bot-api-fastcgi.conf:ro
-      - ./web/10-gen-cert.sh:/docker-entrypoint.d/10-gen-cert.sh:ro
-      - ./web/20-tls-reload.sh:/docker-entrypoint.d/20-tls-reload.sh:ro
-      - certs:/etc/nginx/certs
-      - acme:/var/www/certbot
-      - letsencrypt:/etc/letsencrypt:ro
-
-  # Service optionnel : émission/renouvellement Let's Encrypt en conteneur.
-  # Démarrage : docker compose --profile letsencrypt up -d
-  certbot:
-    profiles: ["letsencrypt"]
-    image: certbot/certbot:latest
-    depends_on:
-      - web
-    environment:
-      UPTEP_DOMAIN: ${UPTEP_DOMAIN:?set UPTEP_DOMAIN in docker/.env}
-      UPTEP_EMAIL: ${UPTEP_EMAIL:-}
-    volumes:
-      - ./certbot/entrypoint.sh:/entrypoint.sh:ro
-      - acme:/var/www/certbot
-      - letsencrypt:/etc/letsencrypt
-    command: ["/entrypoint.sh"]
 
 volumes:
   pgdata:
   sessions:
-  certs:
-  acme:
   letsencrypt:
