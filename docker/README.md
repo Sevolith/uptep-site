@@ -8,9 +8,13 @@ fidèlement le layout attendu par le code (`/home/uptep/public_html` et
 
 | Service | Rôle | Image |
 | --- | --- | --- |
-| `db` | PostgreSQL 17, bases `uptep` et `fzzz` initialisées depuis `database/` | construite (`db.Dockerfile`) |
+| `traefik` | Edge frontal : termine le TLS, redirige HTTP→HTTPS, Let's Encrypt en production | `traefik:v2.11` |
+| `web` | Nginx interne : FastCGI PHP (liste blanche), rate limiting API bot, tailles de corps | `nginx:1.27-alpine` |
 | `php` | PHP 8.4 FPM avec `pdo_pgsql` et `mbstring` | construite (`Dockerfile`) |
-| `web` | Nginx : TLS auto-signé, rate limiting API bot, liste blanche PHP | `nginx:1.27-alpine` |
+| `db` | PostgreSQL 17, bases `uptep` et `fzzz` initialisées depuis `database/` | construite (`db.Dockerfile`) |
+
+Traefik ne parlant pas FastCGI, Nginx reste nécessaire derrière lui pour servir
+le PHP ; Traefik ne fait que le routage et le TLS (`client → Traefik → Nginx → PHP-FPM`).
 
 ## Première utilisation
 
@@ -30,9 +34,9 @@ docker compose exec php rm /home/uptep/private/first-access.json
 chmod 600 first-access.json
 ```
 
-Ouvrir ensuite **https://localhost:8443** (certificat auto-signé : `curl -k`
- ou « ignorer l'avertissement » dans le navigateur). Le HTTP (8080) redirige
-vers HTTPS, car les cookies de session `__Host-` exigent Secure.
+Ouvrir ensuite **https://localhost:8443** (certificat auto-signé Traefik par
+défaut : `curl -k` ou « ignorer l'avertissement » dans le navigateur). Le HTTP
+(8080) redirige vers HTTPS, car les cookies de session `__Host-` exigent Secure.
 
 ## Points reproduits de la production
 
@@ -52,6 +56,38 @@ vers HTTPS, car les cookies de session `__Host-` exigent Secure.
   surchargé par Compose avec `db:5432`). Voir `app/bootstrap.php`.
 - `POSTGRES_PASSWORD` (`docker/.env`) : mot de passe du rôle `uptep` et du
   superuser `postgres` en local.
+- `UPTEP_UID` / `UPTEP_GID` (défaut `1000:1000`) : identité du conteneur `php`,
+  pour lire les fichiers privés montés en mode 600 (`config.json`,
+  `bot-api.json`). Renseigner `id -u` / `id -g` de l'hôte si différents.
+- `UPTEP_DOMAIN` : nom d'hôte servi par l'edge Traefik (`localhost` en local).
+- `UPTEP_EMAIL` : contact du certificat Let's Encrypt.
+- `UPTEP_CERT_RESOLVER` : vide en local (certificat auto-signé Traefik) ;
+  `letsencrypt` en production (voir ci-dessous).
+- Si les ports 8080/8443 sont occupés sur la machine, créer un
+  `docker-compose.override.yml` local (non versionné) pour remapper les ports
+  du service `traefik`.
+
+## Initialisation de la base
+
+`docker/init-db/05-uptep-migrations.sh` applique après le schéma de base les
+migrations de `app/` et `database/` qui n'y sont pas encore intégrées (toutes
+idempotentes), avec le rôle propriétaire `uptep` : la base de développement
+correspond ainsi au code réellement déployé.
+
+## Fixtures de test (données fictives)
+
+`fixtures.sql` (base `uptep`) et `fixtures-fzzz.sql` (base `fzzz`) peuplent la
+base de dev avec des données fictives : comptes (`chef1`, `membre1`, `membre2`,
+mot de passe « Fixture-2026-dev! »), joueurs fzzz avec TDC variés, floods
+en et hors fourchette TDC, chasses déclarées, demandes et convois.
+À appliquer sur une base de dev uniquement, jamais en production :
+
+```sh
+docker compose cp fixtures.sql db:/fixtures.sql
+docker compose cp fixtures-fzzz.sql db:/fixtures-fzzz.sql
+docker compose exec -T db psql -U postgres -d uptep -f /fixtures.sql
+docker compose exec -T db psql -U postgres -d fzzz -f /fixtures-fzzz.sql
+```
 
 ## Base fzzz en développement
 
@@ -67,47 +103,27 @@ cat dump.sql | docker compose exec -T db psql -U postgres -d fzzz
 
 ## Certificat Let's Encrypt
 
-Par défaut, un certificat **auto-signé** est généré dans le volume `certs`.
-Deux options pour utiliser un vrai certificat Let's Encrypt :
-
-### Option A — certbot en conteneur (recommandé)
-
-```sh
-# Dans docker/.env : UPTEP_DOMAIN=uptep.top, UPTEP_EMAIL=admin@example.tld
-#                     UPTEP_TLS_CERT=/etc/letsencrypt/live/uptep.top/fullchain.pem
-#                     UPTEP_TLS_KEY=/etc/letsencrypt/live/uptep.top/privkey.pem
-#                     UPTEP_TLS_RELOAD_INTERVAL=43200
-docker compose --profile letsencrypt up -d --build
-```
-
-Le service `certbot` (profil `letsencrypt`, inactif par défaut) obtient le
-certificat par challenge HTTP-01 (servi par Nginx sur
-`/.well-known/acme-challenge/`) dans le volume `letsencrypt`, puis le renouvelle
-toutes les 12 h. Les chemins `UPTEP_TLS_CERT` / `UPTEP_TLS_KEY` sont injectés dans
-le template Nginx (`nginx.conf.template` rendu par `envsubst`), et le conteneur
-`web` recharge Nginx toutes les `UPTEP_TLS_RELOAD_INTERVAL` secondes pour prendre en
-compte le renouvellement.
-
-### Option B — certbot sur l'hôte
+En local, Traefik sert son **certificat auto-signé par défaut** (pas de
+configuration nécessaire). En production, Traefik obtient et renouvelle le
+certificat Let's Encrypt automatiquement (challenge HTTP-01 sur le port 80,
+résolveur `letsencrypt` déclaré dans `docker-compose.yml`, stockage dans le
+volume `letsencrypt`) :
 
 ```sh
-# .env : UPTEP_TLS_CERT=/etc/nginx/certs/uptep.crt, UPTEP_TLS_KEY=/etc/nginx/certs/uptep.key
-certbot certonly --webroot -w /var/www/html -d uptep.top
-# Copier dans le volume certs, puis recharger :
-docker compose cp /etc/letsencrypt/live/uptep.top/fullchain.pem web:/etc/nginx/certs/uptep.crt
-docker compose cp /etc/letsencrypt/live/uptep.top/privkey.pem web:/etc/nginx/certs/uptep.key
-docker compose exec web nginx -s reload
-# Renouvellement automatique (hook) :
-# 0 3 * * * certbot renew --deploy-hook "docker compose -f /chemin/docker/docker-compose.yml exec web nginx -s reload"
+# Dans docker/.env :
+#   UPTEP_DOMAIN=uptep.top
+#   UPTEP_EMAIL=admin@example.tld
+#   UPTEP_CERT_RESOLVER=letsencrypt
+docker compose up -d --build
 ```
 
-Sans `UPTEP_TLS_RELOAD_INTERVAL`, ce rechargement doit être déclenché après chaque
-renouvellement (hook certbot ci-dessus).
+Le routeur HTTPS du service `web` reçoit alors
+`traefik.http.routers.uptep.tls.certresolver=letsencrypt` via `UPTEP_CERT_RESOLVER`.
 
 ## Limites
 
-- Certificat auto-signé par défaut : ne pas utiliser tel quel en production
-  (voir « Certificat Let's Encrypt » ci-dessus).
+- Certificat auto-signé par défaut en local : ne pas utiliser tel quel en
+  production (voir « Certificat Let's Encrypt » ci-dessus).
 - Le bot Discord (`uptep-discord-bot`) reste déployé hors de cette stack ;
   pointez son `UPTEP_API_URL` vers `https://<hôte>:8443/api/bot/v1` et son
   `UPTEP_API_TOKEN` vers la valeur `UPTEP_BOT_TOKEN` de `docker/.env`.
