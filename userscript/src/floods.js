@@ -57,7 +57,8 @@ function mountFloodDeclarations(context,auth,serverTime){
   });
  }
  function render(e,r){if(stopped)return;e.state=r.state;e.button.disabled=false;e.button.hidden=r.state!=='new';
-  if(r.state==='declared'||r.state==='existing'){e.badge.textContent='✓ Déjà déclaré · #'+r.id;e.badge.style.background='#d3d9b8';}
+  if(r.in_range===false){e.badge.textContent='⚠ Hors fourchette TDC : ce flood va échouer';e.badge.style.background='#f3d9b0';e.badge.title=(e.badge.title?e.badge.title+'\n':'')+'TDC attaquant '+(r.tdc_attacker??'?')+' · cible '+(r.tdc_target??'?')+' (fourchette 50 %–300 %)';}
+  else if(r.state==='declared'||r.state==='existing'){e.badge.textContent='✓ Déjà déclaré · #'+r.id;e.badge.style.background='#d3d9b8';}
   else if(r.state==='ambiguous'){e.badge.textContent='À vérifier : plusieurs floods correspondent';}
   else{e.badge.textContent=e.warnings.length?'Non déclaré · relevé à vérifier':'Non déclaré';e.button.textContent='Déclarer le flood';}
  }
