@@ -1,5 +1,13 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/trajets.php';
+require_once __DIR__.'/movements.php';
+/** Research « Vitesse d'attaque » du compte du viewer (user_stats), 0 si inconnue. */
+function chaineViewerSpeed(int $playerId): int {
+    $q=db()->prepare("SELECT s.data->'research'->>'vitesse_attaque' AS speed FROM users u JOIN user_stats s ON s.user_id=u.id WHERE u.game_player_id=? AND u.status='active' ORDER BY s.updated_at DESC LIMIT 1");
+    $q->execute([$playerId]);$speed=$q->fetchColumn();
+    return is_string($speed)&&preg_match('/\A[0-9]{1,3}\z/',$speed)?(int)$speed:0;
+}
 /** Highlights depend on the saved hierarchy, not the current visual table sort. */
 function chaineFocus(array $players, ?int $playerId): array {
     $result=['self'=>null,'targets'=>[],'reason'=>'unlinked'];
@@ -36,6 +44,12 @@ function chaineFloodPlan(array $players, ?int $playerId, int $army, int $slots, 
     $self=null;foreach($players as $p)if((int)$p['player_id']===$playerId){$self=$p;break;}
     $own=(int)$self['field'];
     $byId=[];foreach($players as $p)$byId[(int)$p['player_id']]=$p;
+    // TDC effectifs à l'arrivée : temps de trajet viewer→cible, puis field + chasses déclarées arrivant avant l'arrivée.
+    $speed=chaineViewerSpeed((int)$playerId);
+    $now=time();
+    $huntGains=movementsHuntGains(array_merge([(string)$playerId],array_map('strval',$focus['targets'])));
+    $imported=[];
+    foreach($players as $p)if($p['imported_at']!==null)$imported[(string)$p['player_id']]=movementsTime($p['imported_at']);
     $usedArmy=0;$usedSlots=0;$targets=[];
     // Allocation dans l'ordre de priorité : les joueurs à descendre d'abord, puis les plus gros TDC.
     $ordered=$focus['targets'];
@@ -45,15 +59,21 @@ function chaineFloodPlan(array $players, ?int $playerId, int $army, int $slots, 
     });
     foreach($ordered as $tid){
         if($usedSlots>=$slots||$usedArmy>=$army)break;
-        $t=$byId[$tid];$tfield=(int)$t['field'];
+        $t=$byId[$tid];$tfield=(int)$t['field'];$origField=$tfield;
+        $travel=($self['x']===null||$self['y']===null||$t['x']===null||$t['y']===null)?['distance'=>null,'seconds'=>null]:trajetsTravel($self,$t,$speed);
+        $arrival=$travel['seconds']===null?null:$now+$travel['seconds'];
+        $ownAt=movementsEffectiveField($own,$imported[(string)$playerId]??null,$huntGains[(string)$playerId]??[],$arrival);
+        $tAt=movementsEffectiveField($tfield,$imported[(string)$tid]??null,$huntGains[(string)$tid]??[],$arrival);
+        // À l'arrivée, la cible doit toujours être dans la portée 50 %–300 %, sinon le flood n touchera rien.
+        $arrivalOk=$arrival===null?null:(($ownAt!==null&&$tAt!==null&&$ownAt>0&&$tAt>0)?($tAt>=intdiv($ownAt,2)+$ownAt%2&&$tAt<=$ownAt*3):null);
         $hunts=[];$gain=0;
-        while($usedSlots<$slots&&$usedArmy<$army&&$tfield>0&&$tfield>=intdiv($own,2)+$own%2&&$tfield<=$own*3){
+        while($arrivalOk!==false&&$usedSlots<$slots&&$usedArmy<$army&&$tfield>0&&$tfield>=intdiv($own,2)+$own%2&&$tfield<=$own*3){
             $cap=intdiv($tfield,5);if($cap<1)break;
             $ants=min($army-$usedArmy,$cap);if($ants<1)break;
             $hunts[]=$ants;$gain+=$ants;$usedArmy+=$ants;$usedSlots++;$own+=$ants;$tfield-=$ants;
         }
-        if($hunts)$targets[]=['id'=>$tid,'pseudo'=>$t['pseudo'],'field'=>(int)$t['field'],'hunts'=>$hunts,'gain'=>$gain,
-            'down'=>($movements[$tid]['kind']??'')==='down'];
+        $targets[]=['id'=>$tid,'pseudo'=>$t['pseudo'],'field'=>$origField,'hunts'=>$hunts,'gain'=>$gain,
+            'down'=>($movements[$tid]['kind']??'')==='down','travel_seconds'=>$travel['seconds'],'arrival_ok'=>$arrivalOk];
     }
     // Gain prioritaire, avec un bonus aux joueurs à descendre dans la chaîne.
     usort($targets,static fn(array $a,array $b):int=>(($b['down']?15:10)*$b['gain'])<=> (($a['down']?15:10)*$a['gain']) ?: $b['gain']<=>$a['gain'] ?: strnatcasecmp($a['pseudo'],$b['pseudo']));

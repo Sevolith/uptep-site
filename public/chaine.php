@@ -84,11 +84,13 @@ $plan=($planArmy!==false&&$planSlots!==false)?chaineFloodPlan($players,$u['game_
 </form>
 <?php if($plan!==null&&$plan['reason']==='ready'): ?>
 <?php if(!$plan['targets']): ?><p class="chaine-empty">Aucune cible à portée avec ces moyens.</p><?php else: ?>
-<p class="users-help">Une chasse rapporte 1 cm² par fourmi, plafonnée à 20 % du terrain de chasse courant de la cible. Les joueurs marqués ↓ sont à descendre dans la chaîne (terrain trop haut pour leur place) : ils sont prioritaires.</p>
-<div class="users-scroll" role="region" aria-label="Plan de chasses" tabindex="0"><table class="users-table"><thead><tr><th scope="col">Cible</th><th scope="col">TDC</th><th scope="col">Chasses</th><th scope="col">Fourmis par chasse</th><th scope="col">Gain estimé</th></tr></thead><tbody>
+<p class="users-help">Une chasse rapporte 1 cm² par fourmi, plafonnée à 20 % du terrain de chasse courant de la cible. « À l’arrivée » vérifie, au temps de trajet estimé, que la cible est toujours dans ta portée 50 %–300 % (terrain des deux côtés incluant les chasses déclarées arrivant avant) : sinon le flood n’atteindra rien. Les joueurs marqués ↓ sont à descendre dans la chaîne (terrain trop haut pour leur place) : ils sont prioritaires.</p>
+<div class="users-scroll" role="region" aria-label="Plan de chasses" tabindex="0"><table class="users-table"><thead><tr><th scope="col">Cible</th><th scope="col">TDC</th><th scope="col">Trajet</th><th scope="col">À l’arrivée</th><th scope="col">Chasses</th><th scope="col">Fourmis par chasse</th><th scope="col">Gain estimé</th></tr></thead><tbody>
 <?php foreach($plan['targets'] as $t): ?>
-<tr><th scope="row"><span class="user-display-name"><?= e($t['pseudo']) ?><?php if($t['down']): ?> <span class="chain-move chain-move-down" role="img" aria-label="À descendre dans la chaîne" title="À descendre dans la chaîne"><span aria-hidden="true">↓</span></span><?php endif; ?></span></th>
+<tr<?php if($t['arrival_ok']===false): ?> class="is-unreachable"<?php endif; ?>><th scope="row"><span class="user-display-name"><?= e($t['pseudo']) ?><?php if($t['down']): ?> <span class="chain-move chain-move-down" role="img" aria-label="À descendre dans la chaîne" title="À descendre dans la chaîne"><span aria-hidden="true">↓</span></span><?php endif; ?></span></th>
 <td class="chaine-field"><?= number_format($t['field'],0,',',' ') ?></td>
+<td><?= $t['travel_seconds']===null?'—':e(trajetsDuration($t['travel_seconds'])) ?></td>
+<td><?php if($t['arrival_ok']===null): ?>inconnu<?php elseif($t['arrival_ok']): ?>✓ touchée<?php else: ?><strong>⚠ hors portée à l’arrivée</strong><?php endif; ?></td>
 <td><?= count($t['hunts']) ?></td>
 <td><?= e(implode(' + ',array_map(static fn($n)=>number_format($n,0,',',' '),$t['hunts']))) ?></td>
 <td><?= number_format($t['gain'],0,',',' ') ?> cm² (<?= number_format($t['gain']*100/$t['field'],1,',',' ') ?> %)</td></tr>
