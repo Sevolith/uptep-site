@@ -22,7 +22,7 @@ function scriptFloods(PDO $p,PDO $game,array $actor,array $b):array {
  if(!is_string($f['pseudo']??null)||trim($f['pseudo'])===''||strlen($f['pseudo'])>200||!in_array($f['location']??null,['Terrain de chasse','Dôme','Loge'],true)||!array_key_exists('troops',$f)||($f['troops']!==null&&(!is_string($f['troops'])||strlen($f['troops'])>2000)))throw new DomainException('Données du flood invalides.',422);floodDate($f['arrival_at']??null);
  }unset($f);
  if($action==='flood-check'){
- $results=array_map(fn($f)=>['game_id'=>$f['game_id']]+scriptFloodMatch($p,$member,$f),$items);$counts=[];
+ $results=array_map(static fn($f)=>['game_id'=>$f['game_id']]+scriptFloodMatch($p,$member,$f)+floodRangeCheck($game,$member['id'],$member['pseudo'],null,$f['pseudo'],$f['arrival_at'],$p),$items);$counts=[];
  foreach($results as $r)if($r['state']==='existing')$counts[$r['id']]=($counts[$r['id']]??0)+1;
  foreach($results as &$r)if($r['state']==='existing'&&$counts[$r['id']]>1)$r=['game_id'=>$r['game_id'],'state'=>'ambiguous'];unset($r);
  return ['floods'=>$results];
@@ -36,7 +36,7 @@ function scriptFloods(PDO $p,PDO $game,array $actor,array $b):array {
  if($match['state']==='existing'){
  $q=$p->prepare('INSERT INTO script_flood_links(sender_id,game_id,flood_id) VALUES(?,?,?)');$q->execute([$member['id'],$f['game_id'],$match['id']]);$p->commit();return ['state'=>'declared','id'=>$match['id']];
  }
- $r=floodResolve($p,$game,['captured_at'=>$b['captured_at']??null,'floods'=>[$f]])[0];
+ $r=floodResolve($p,$game,['captured_at'=>$b['captured_at']??null,'floods'=>[$f]],$member)[0];
  $command='script-flood:'.$member['id'].':'.$f['game_id'];
  $q=$p->prepare("INSERT INTO bot_flood_batches(commande_id,payload_hash,response) VALUES (?,?,'{}')");$q->execute([$command,hash('sha256',floodJson($f))]);
  $q=$p->prepare('INSERT INTO floods(commande_id,ordinal,sender_id,sender_pseudo,sender_discord,target_id,target_pseudo,target_discord,location,troops,arrival_at,captured_at) VALUES (?,0,?,?,?,?,?,?,?,?,?,?) RETURNING id::text');

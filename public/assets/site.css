@@ -95,3 +95,4 @@
 .chaine-save-status{margin-right:auto;font-size:13px;color:#687b85}.chaine-save.is-dirty .chaine-save-status{color:#705000;font-weight:700}
 .chaine-save .save-user:disabled{opacity:.5;cursor:default;filter:none}
 .chaine-table tbody tr.is-dirty>*{background:#fff8e1}.chaine-table tbody tr.is-dirty .chaine-order{border-color:#dbab39}
+.chaine-plan-form{display:flex;flex-wrap:wrap;gap:16px;align-items:end;padding:17px 25px;border-bottom:1px solid #e8eae6}.chaine-plan-form label{display:flex;flex-direction:column;gap:7px;font-size:12px;font-weight:700;color:#52646b}.chaine-plan-form input{width:130px;min-height:38px;border:1px solid #cad9df;border-radius:6px;padding:8px 10px;font:inherit;color:#153e50}.users-table tbody tr.is-unreachable>*{background:#fdf3e7}

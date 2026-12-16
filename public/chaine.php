@@ -68,6 +68,37 @@ workspaceStart($u,'chaine');
 <?php elseif($focus['reason']==='absent'): ?>Ton joueur n’apparaît pas dans le relevé UPTEP actuel. <a href="/compte.php">Vérifier mon ID</a>.
 <?php else: ?><span class="personal-key key-self">Votre position</span><span class="personal-key key-target">Cibles à portée sous vous : <?= count($focus['targets']) ?></span><?php if($focus['reason']==='unranked'): ?> Un grade Grenier, Passeur ou Chasseur est nécessaire pour calculer tes cibles.<?php elseif($focus['reason']==='unavailable'): ?> Cibles indisponibles avec ton état actuel.<?php endif; ?>
 <?php endif; ?></div>
+<?php
+// Plan de chasses (lecture seule, paramètres GET) : fourmis et chasses disponibles du viewer.
+$planArmy=filter_var($_GET['fourmis']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>1000000000000]]);
+$planSlots=filter_var($_GET['chasses']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>100]]);
+$plan=($planArmy!==false&&$planSlots!==false)?chaineFloodPlan($players,$u['game_player_id']===null?null:(int)$u['game_player_id'],$planArmy,$planSlots,$movements):null;
+?>
+<?php if($focus['reason']==='ready'): ?>
+<section class="users-panel chaine-plan-panel" aria-labelledby="chaine-plan-title">
+<div class="users-panel-heading"><h2 id="chaine-plan-title">Cibles de flood prioritaires</h2></div>
+<form method="get" action="/chaine.php" class="chaine-plan-form" autocomplete="off">
+<label>Fourmis disponibles <input type="number" name="fourmis" min="1" max="1000000000000" step="1" required value="<?= $planArmy===false?'':(int)$planArmy ?>"></label>
+<label>Chasses disponibles <input type="number" name="chasses" min="1" max="100" step="1" required value="<?= $planSlots===false?'':(int)$planSlots ?>"></label>
+<button class="save-user" type="submit">Calculer</button>
+</form>
+<?php if($plan!==null&&$plan['reason']==='ready'): ?>
+<?php if(!$plan['targets']): ?><p class="chaine-empty">Aucune cible à portée avec ces moyens.</p><?php else: ?>
+<p class="users-help">Une chasse rapporte 1 cm² par fourmi, plafonnée à 20 % du terrain de chasse courant de la cible. « À l’arrivée » vérifie, au temps de trajet estimé, que la cible est toujours dans ta portée 50 %–300 % (terrain des deux côtés incluant les chasses déclarées arrivant avant) : sinon le flood n’atteindra rien. Les joueurs marqués ↓ sont à descendre dans la chaîne (terrain trop haut pour leur place) : ils sont prioritaires.</p>
+<div class="users-scroll" role="region" aria-label="Plan de chasses" tabindex="0"><table class="users-table"><thead><tr><th scope="col">Cible</th><th scope="col">TDC</th><th scope="col">Trajet</th><th scope="col">À l’arrivée</th><th scope="col">Chasses</th><th scope="col">Fourmis par chasse</th><th scope="col">Gain estimé</th></tr></thead><tbody>
+<?php foreach($plan['targets'] as $t): ?>
+<tr<?php if($t['arrival_ok']===false): ?> class="is-unreachable"<?php endif; ?>><th scope="row"><span class="user-display-name"><?= e($t['pseudo']) ?><?php if($t['down']): ?> <span class="chain-move chain-move-down" role="img" aria-label="À descendre dans la chaîne" title="À descendre dans la chaîne"><span aria-hidden="true">↓</span></span><?php endif; ?></span></th>
+<td class="chaine-field"><?= number_format($t['field'],0,',',' ') ?></td>
+<td><?= $t['travel_seconds']===null?'—':e(trajetsDuration($t['travel_seconds'])) ?></td>
+<td><?php if($t['arrival_ok']===null): ?>inconnu<?php elseif($t['arrival_ok']): ?>✓ touchée<?php else: ?><strong>⚠ hors portée à l’arrivée</strong><?php endif; ?></td>
+<td><?= count($t['hunts']) ?></td>
+<td><?= e(implode(' + ',array_map(static fn($n)=>number_format($n,0,',',' '),$t['hunts']))) ?></td>
+<td><?= number_format($t['gain'],0,',',' ') ?> cm² (<?= number_format($t['gain']*100/$t['field'],1,',',' ') ?> %)</td></tr>
+<?php endforeach; ?></tbody></table></div>
+<p class="users-help">Fourmis restantes : <?= number_format($plan['army_left'],0,',',' ') ?> · chasses restantes : <?= (int)$plan['slots_left'] ?> · ton TDC projeté : <?= number_format($plan['own']+array_sum(array_map(static fn($t)=>$t['gain'],$plan['targets'])),0,',',' ') ?> cm².</p>
+<?php endif; ?><?php endif; ?>
+</section>
+<?php endif; ?>
 <?php ob_start(); ?><?php // Alliance map: one point per member at its in-game coordinates, filtered in the browser.
 // Attack speed (UPTEP+ research, latest active account per player) is chef-only, as on the HC dashboard.
 $mapTimes=!empty($u['is_chef']);$speeds=[];

@@ -82,7 +82,7 @@ try {
             $input=json_decode($raw,true,32,JSON_THROW_ON_ERROR);if(!is_array($input))botReply(422,['ok'=>false,'error'=>'Déclaration invalide.']);
         }else $input=$_GET;
         define('UPTEP_SCRIPT_API',true);require '/home/uptep/private/app/bootstrap.php';require '/home/uptep/private/app/bot-convoys.php';require '/home/uptep/private/app/bot-floods.php';
-        if($preview){botActor(db(),db(true),botNumber($input['discord_id']??null,true),false);botReply(200,['ok'=>true,'floods'=>floodResolve(db(),db(true),$input)]);}
+        if($preview){$actor=botActor(db(),db(true),botNumber($input['discord_id']??null,true),false);botReply(200,['ok'=>true,'floods'=>floodResolve(db(),db(true),$input,$actor)]);}
         botReply(200,$method==='GET'?floodList(db(),db(true),$input):floodCreate(db(),db(true),$input));
     }
     if($path==='/api/bot/v1/chasses'){

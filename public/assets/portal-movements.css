@@ -25,6 +25,8 @@
 .pm-item:hover,.pm-item:focus{background:#fff;z-index:3}
 .pm-item:focus-visible,.pm-step:focus-visible,.pm-filter:focus-visible{outline:2px solid #254e59;outline-offset:2px}
 .pm-item.is-past{background:#f3ead0}.pm-item.is-past>:not(.pm-tip){opacity:.5}
+.pm-item.is-out-of-range{border-style:dashed}
+.pm-out-of-range{font-size:10px;font-weight:bold;color:#8a5a00}
 .pm-time{font-weight:bold}.pm-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pm-times{padding:0 5px;border-radius:8px;background:#e2d29e;font-size:10px;font-weight:bold}
 .pm-tip{display:none;position:absolute;left:0;top:calc(100% + 5px);z-index:5;width:max-content;min-width:200px;max-width:300px;padding:8px 10px;border:1px solid #887749;background:#fffdf3;box-shadow:0 6px 18px #302b1855;font-size:11px;line-height:1.45;white-space:normal}

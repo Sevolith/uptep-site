@@ -1,0 +1,7 @@
+.env
+config.json
+bot-api.json
+bot.env
+first-access.json
+docker-compose.override.yml
+.localbin/
