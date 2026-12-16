@@ -1,0 +1,2 @@
+CREATE DATABASE uptep OWNER uptep;
+CREATE DATABASE fzzz OWNER uptep;

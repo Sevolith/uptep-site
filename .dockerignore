@@ -1,0 +1,17 @@
+.git
+.gitignore
+docker/.env
+docker/config.json
+docker/bot-api.json
+docker/bot.env
+docker/first-access.json
+node_modules
+tests
+docs
+references
+licenses
+api-docs
+userscript
+*.log
+*.dump
+*.bak
