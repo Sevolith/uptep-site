@@ -43,14 +43,43 @@ services:
     ports:
       - "8080:80"
       - "8443:443"
+    environment:
+      # Rendu du template nginx.conf.template -> /etc/nginx/nginx.conf
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
+      # Certificat TLS : auto-signé par défaut, Let's Encrypt via ces variables.
+      UPTEP_TLS_CERT: ${UPTEP_TLS_CERT:-/etc/nginx/certs/uptep.crt}
+      UPTEP_TLS_KEY: ${UPTEP_TLS_KEY:-/etc/nginx/certs/uptep.key}
+      # Secondes entre deux rechargements nginx (0 = désactivé) pour les certificats renouvelés hors conteneur.
+      UPTEP_TLS_RELOAD_INTERVAL: ${UPTEP_TLS_RELOAD_INTERVAL:-0}
     volumes:
       - ../public:/home/uptep/public_html:ro
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/nginx.conf.template:/etc/nginx/templates/nginx.conf.template:ro
       - ./nginx/bot-api-fastcgi.conf:/etc/nginx/bot-api-fastcgi.conf:ro
       - ./web/10-gen-cert.sh:/docker-entrypoint.d/10-gen-cert.sh:ro
+      - ./web/20-tls-reload.sh:/docker-entrypoint.d/20-tls-reload.sh:ro
       - certs:/etc/nginx/certs
+      - acme:/var/www/certbot
+      - letsencrypt:/etc/letsencrypt:ro
+
+  # Service optionnel : émission/renouvellement Let's Encrypt en conteneur.
+  # Démarrage : docker compose --profile letsencrypt up -d
+  certbot:
+    profiles: ["letsencrypt"]
+    image: certbot/certbot:latest
+    depends_on:
+      - web
+    environment:
+      UPTEP_DOMAIN: ${UPTEP_DOMAIN:?set UPTEP_DOMAIN in docker/.env}
+      UPTEP_EMAIL: ${UPTEP_EMAIL:-}
+    volumes:
+      - ./certbot/entrypoint.sh:/entrypoint.sh:ro
+      - acme:/var/www/certbot
+      - letsencrypt:/etc/letsencrypt
+    command: ["/entrypoint.sh"]
 
 volumes:
   pgdata:
   sessions:
   certs:
+  acme:
+  letsencrypt:
